@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aplikasi Ujian Anti Nyontek</title>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;background:#0f172a;color:#e2e8f0}
+.wrap{max-width:860px;margin:0 auto;padding:20px}h1{font-size:26px}.card{background:#1e293b;border:1px solid #334155;border-radius:14px;padding:18px;margin:14px 0}
+button{background:#2563eb;color:#fff;border:0;border-radius:10px;padding:12px 18px;font-size:16px;cursor:pointer;margin:4px}
+button.sec{background:#334155}button.danger{background:#dc2626}input,textarea,select{width:100%;padding:11px;border-radius:9px;border:1px solid #475569;background:#0f172a;color:#e2e8f0;margin:6px 0;font-size:15px}
+.big{width:100%;padding:22px;font-size:20px}.opt{display:block;width:100%;text-align:left;background:#0f172a;border:1px solid #475569;margin:8px 0}
+.opt.sel{background:#1d4ed8}.nav button{padding:8px 12px}.nav button.done{background:#16a34a}.muted{color:#94a3b8}.warn{background:#713f12;padding:12px;border-radius:10px}
+table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #334155;padding:8px;text-align:left;font-size:14px}
+#timer{font-size:22px;font-weight:700}.hide{display:none}video{width:180px;border-radius:10px}
+</style></head><body><div class="wrap">
+<h1>🎓 Aplikasi Ujian Anti Nyontek</h1>
+<div id="home">
+ <button class="big" onclick="show('teacherLogin')">Saya Guru</button>
+ <button class="big sec" onclick="show('studentJoin')">Saya Siswa</button>
+ <p class="muted">Contoh soal Bahasa Indonesia kelas XI — kode siswa: <b>2PF3E4</b></p>
+</div>
+
+<div id="teacherLogin" class="card hide"><h2>Panel Guru</h2>
+ <input id="pin" type="password" inputmode="numeric" placeholder="PIN guru (bawaan 123456)">
+ <button onclick="teacherLogin()">Masuk</button><button class="sec" onclick="show('home')">Kembali</button>
+ <p id="pinErr" class="muted"></p></div>
+
+<div id="teacherPanel" class="hide">
+ <div class="card"><h2>Buat Ujian</h2>
+  <input id="tTitle" placeholder="Judul ujian"><input id="tSubject" placeholder="Mata pelajaran">
+  <label>Durasi (menit)<input id="tDur" type="number" value="60"></label>
+  <label>Batas pelanggaran<input id="tViol" type="number" value="3"></label>
+  <label><input type="checkbox" id="tCam" style="width:auto"> Kamera wajib menyala</label>
+  <p class="muted">Format soal (satu soal per blok, pisahkan baris kosong):<br>
+  PG: baris soal, lalu pilihan diawali A. B. C. D., lalu baris KUNCI: B<br>
+  Esai: awali soal dengan ESAI:</p>
+  <textarea id="tQuestions" rows="12" placeholder="Ibu kota Indonesia adalah...&#10;A. Bandung&#10;B. Jakarta&#10;C. Surabaya&#10;D. Medan&#10;KUNCI: B&#10;&#10;ESAI: Jelaskan pendapatmu!"></textarea>
+  <button onclick="createExam()">Buat &amp; Buka Ujian</button><p id="createMsg"></p></div>
+ <div class="card"><h2>Daftar Ujian</h2><div id="examList"></div></div>
+ <div class="card"><h2>Ganti PIN Guru</h2><input id="newPin" placeholder="PIN baru"><button onclick="changePin()">Simpan PIN</button></div>
+</div>
+
+<div id="examDetail" class="hide"><button class="sec" onclick="show('teacherPanel');loadExams()">← Kembali</button><div id="detailBody"></div></div>
+
+<div id="studentJoin" class="card hide"><h2>Masuk Ujian</h2>
+ <input id="sName" placeholder="Nama lengkap"><input id="sCode" placeholder="Kode ujian (6 karakter)" style="text-transform:uppercase">
+ <div class="warn">Ujian wajib layar penuh. Pindah tab / keluar layar penuh tercatat sebagai pelanggaran dan melewati batas jawaban otomatis dikumpulkan. Klik kanan &amp; salin-tempel dimatikan.</div>
+ <button onclick="joinExam()">Mulai Ujian</button><button class="sec" onclick="show('home')">Kembali</button>
+ <p id="joinErr" class="muted"></p></div>
+
+<div id="examRoom" class="hide">
+ <div class="card"><span id="timer"></span> <span id="violInfo" class="muted"></span>
+ <div id="camBox" class="hide"><video id="cam" autoplay muted playsinline></video></div></div>
+ <div class="card nav" id="qNav"></div>
+ <div class="card" id="qBody"></div>
+ <button class="sec" onclick="moveQ(-1)">← Sebelumnya</button>
+ <button class="sec" onclick="moveQ(1)">Berikutnya →</button>
+ <button class="danger" onclick="submitExam()">Kumpulkan</button>
+</div>
+
+<div id="result" class="card hide"></div>
+</div>
+<script>
+let T=localStorage.getItem('teacherToken')||'', exam=null, cur=0, answers={}, attToken=localStorage.getItem('attToken')||'', timerInt=null, inExam=false;
+const $=id=>document.getElementById(id);
+function show(id){['home','teacherLogin','teacherPanel','examDetail','studentJoin','examRoom','result'].forEach(x=>$(x).classList.toggle('hide',x!==id));}
+async function api(path,method='GET',body,teacher){
+ const r=await fetch(path,{method,headers:{'Content-Type':'application/json',...(teacher?{Authorization:'Bearer '+T}:{})},body:body?JSON.stringify(body):undefined});
+ const d=await r.json().catch(()=>({})); if(!r.ok) throw new Error(d.error||'Gagal'); return d;
+}
+async function teacherLogin(){try{const d=await api('/api/teacher/login','POST',{pin:$('pin').value});T=d.token;localStorage.setItem('teacherToken',T);show('teacherPanel');loadExams();}catch(e){$('pinErr').textContent=e.message;}}
+async function changePin(){try{await api('/api/teacher/pin','POST',{pin:$('newPin').value},true);alert('PIN diganti');}catch(e){alert(e.message);}}
+function parseQuestions(text){
+ return text.split(/\n\s*\n/).map(b=>b.trim()).filter(Boolean).map(block=>{
+  const lines=block.split('\n').map(s=>s.trim()).filter(Boolean);
+  if(/^ESAI:/i.test(lines[0])) return {type:'essay',text:lines.join(' ').replace(/^ESAI:\s*/i,''),options:[],correctIndex:null,points:20};
+  const opts=[],keyLine=lines.find(l=>/^KUNCI:/i.test(l));let qtext=[];
+  lines.forEach(l=>{const m=l.match(/^([A-F])[.)]\s*(.+)/);if(m)opts.push(m[2]);else if(!/^KUNCI:/i.test(l))qtext.push(l);});
+  const key=keyLine?keyLine.replace(/^KUNCI:\s*/i,'').trim().toUpperCase().charCodeAt(0)-65:0;
+  return {type:'mc',text:qtext.join(' '),options:opts,correctIndex:key,points:10};
+ });
+}
+async function createExam(){
+ try{const qs=parseQuestions($('tQuestions').value);
+  const d=await api('/api/exams','POST',{title:$('tTitle').value,subject:$('tSubject').value,durationMin:+$('tDur').value,maxViolations:+$('tViol').value,requireCamera:$('tCam').checked,questions:qs},true);
+  $('createMsg').innerHTML='Ujian dibuat. Kode siswa: <b>'+d.code+'</b>';loadExams();
+ }catch(e){$('createMsg').textContent=e.message;}
+}
+async function loadExams(){
+ const rows=await api('/api/exams','GET',null,true);
+ $('examList').innerHTML=rows.map(e=>`<p><b>${e.title}</b> (${e.subject||''}) — kode <b>${e.code}</b> — ${e.status} — ${e.peserta} peserta
+  <button onclick="detail(${e.id})">Hasil</button>
+  <button class="sec" onclick="setStatus(${e.id},'${e.status==='open'?'closed':'open'}')">${e.status==='open'?'Tutup':'Buka'}</button>
+  <button class="danger" onclick="delExam(${e.id})">Hapus</button></p>`).join('')||'<p class="muted">Belum ada ujian</p>';
+}
+async function setStatus(id,s){await api('/api/exams/'+id+'/status','POST',{status:s},true);loadExams();}
+async function delExam(id){if(confirm('Hapus ujian ini?')){await api('/api/exams/'+id,'DELETE',null,true);loadExams();}}
+async function detail(id){
+ const e=await api('/api/exams/'+id,'GET',null,true);show('examDetail');
+ let h=`<div class="card"><h2>${e.title}</h2><p>Kode: <b>${e.code}</b> · ${e.status}</p>
+ <a href="/api/exams/${e.id}/csv?token=${T}"><button>Unduh Rekap CSV</button></a>
+ <table><tr><th>Nama</th><th>Status</th><th>Pelanggaran</th><th>Nilai</th><th>Esai</th></tr>`;
+ e.attempts.forEach(a=>{
+  const essays=e.questions.map((q,i)=>q.type==='essay'?`<div>${q.text}<br><i>${(a.answers[i]||'-')}</i><br><input type="number" id="essay-${a.id}-${i}" value="${a.essay_scores[i]??''}" placeholder="Nilai / ${q.points}"></div>`:'').join('');
+  h+=`<tr><td>${a.name}</td><td>${a.submitted_at?'Selesai':'Mengerjakan'}</td><td>${a.violations.length}${a.violations.length?' ('+a.violations.map(v=>v.type).join(', ')+')':''}</td><td>${a.score??'-'} / ${a.max_score??'-'}</td><td>${essays}<button onclick="gradeEssay(${a.id},${e.id})">Simpan Nilai Esai</button></td></tr>`;
+ });
+ $('detailBody').innerHTML=h+'</table></div>';
+}
+async function gradeEssay(attId,examId){
+ const scores={};document.querySelectorAll(`[id^="essay-${attId}-"]`).forEach(inp=>{scores[inp.id.split('-')[2]]=+inp.value||0;});
+ await api('/api/grade-essay','POST',{attemptId:attId,scores},true);detail(examId);
+}
+// Siswa
+async function joinExam(){
+ try{const d=await api('/api/join','POST',{name:$('sName').value,code:$('sCode').value.trim().toUpperCase()});
+  attToken=d.token;localStorage.setItem('attToken',attToken);startRoom(d);
+ }catch(e){$('joinErr').textContent=e.message;}
+}
+async function startRoom(d){
+ exam=d;answers=d.answers||{};cur=0;inExam=true;show('examRoom');
+ try{await document.documentElement.requestFullscreen();}catch(e){}
+ if(d.requireCamera){$('camBox').classList.remove('hide');
+  try{const s=await navigator.mediaDevices.getUserMedia({video:true});$('cam').srcObject=s;
+   s.getVideoTracks()[0].addEventListener('ended',()=>violation('kamera mati'));
+  }catch(e){violation('kamera ditolak');}}
+ renderQ();tick();clearInterval(timerInt);timerInt=setInterval(tick,1000);
+}
+function tick(){const left=exam.deadline-Date.now();
+ if(left<=0){clearInterval(timerInt);finish('Waktu habis.');return;}
+ const m=Math.floor(left/60000),s=Math.floor(left%60000/1000);
+ $('timer').textContent='⏱ '+m+':'+String(s).padStart(2,'0');
+ $('violInfo').textContent='Pelanggaran: '+(exam.violations||0)+' / maks '+(exam.maxViolations+1);}
+function renderQ(){
+ $('qNav').innerHTML=exam.questions.map((q,i)=>`<button class="${answers[q.qi]!=null&&answers[q.qi]!==''?'done':''}" onclick="cur=${i};renderQ()">${i+1}</button>`).join('');
+ const q=exam.questions[cur];let h=`<p class="muted">Soal ${cur+1} dari ${exam.questions.length} · ${q.points} poin</p><h3>${q.text}</h3>`;
+ if(q.type==='mc')h+=q.options.map((o,oi)=>`<button class="opt ${answers[q.qi]===q.optMap[oi]?'sel':''}" onclick="answerMC(${q.qi},${q.optMap[oi]})">${'ABCDEF'[oi]}. ${o}</button>`).join('');
+ else h+=`<textarea rows="6" oninput="answerEssay(${q.qi},this.value)" placeholder="Tulis jawaban...">${answers[q.qi]||''}</textarea>`;
+ $('qBody').innerHTML=h;
+}
+async function save(qi,value){answers[qi]=value;renderNavOnly();try{await api('/api/attempt/'+attToken+'/answer','POST',{qi,value});}catch(e){if(e.message.includes('dikumpulkan'))finish('Ujian sudah dikumpulkan.');}}
+function renderNavOnly(){const q=exam.questions[cur];$('qNav').innerHTML=exam.questions.map((qq,i)=>`<button class="${answers[qq.qi]!=null&&answers[qq.qi]!==''?'done':''}" onclick="cur=${i};renderQ()">${i+1}</button>`).join('');}
+function answerMC(qi,oi){save(qi,oi);renderQ();}
+let essayTimer;function answerEssay(qi,v){answers[qi]=v;clearTimeout(essayTimer);essayTimer=setTimeout(()=>save(qi,v),600);}
+function moveQ(d){cur=Math.min(exam.questions.length-1,Math.max(0,cur+d));renderQ();}
+async function violation(type){
+ if(!inExam)return;
+ try{const d=await api('/api/attempt/'+attToken+'/violation','POST',{type});exam.violations=d.violations;tick();
+  if(d.autoSubmitted)finish('Batas pelanggaran terlampaui, jawaban otomatis dikumpulkan.',d);
+  else alert('Peringatan pelanggaran: '+type+' ('+d.violations+')');
+ }catch(e){}
+}
+async function submitExam(){if(!confirm('Kumpulkan jawaban sekarang?'))return;
+ const d=await api('/api/attempt/'+attToken+'/submit','POST',{});finish('Jawaban terkumpul.',d);}
+function finish(msg,d){
+ inExam=false;clearInterval(timerInt);localStorage.removeItem('attToken');
+ if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+ show('result');
+ $('result').innerHTML=`<h2>Selesai</h2><p>${msg}</p>`+(d&&d.score!=null?`<p>Nilai: <b>${d.score} / ${d.maxScore}</b></p>`:'<p class="muted">Nilai diumumkan guru.</p>');
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)violation('pindah tab');});
+window.addEventListener('blur',()=>violation('keluar jendela'));
+document.addEventListener('fullscreenchange',()=>{if(inExam&&!document.fullscreenElement)violation('keluar layar penuh');});
+document.addEventListener('contextmenu',e=>{if(inExam)e.preventDefault();});
+document.addEventListener('copy',e=>{if(inExam)e.preventDefault();});
+document.addEventListener('paste',e=>{if(inExam)e.preventDefault();});
+// Lanjutkan sesi siswa bila halaman dimuat ulang
+if(attToken){api('/api/attempt/'+attToken).then(d=>{if(!d.submitted)startRoom(d);}).catch(()=>{});}
+</script></body></html>
